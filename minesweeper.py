@@ -1,158 +1,160 @@
+"""Implementation of Minesweeper for Rhino."""
 #! python3
 
 import random
+from collections.abc import Iterable
+from dataclasses import dataclass
+from itertools import product
 
 import rhinoscriptsyntax as rs
 
-
-def empty_cells(board):
-    cells = []
-    for x in range(len(board)):
-        for y in range(len(board)):
-            if board[x][y] == 0:
-                cells.append((x, y))
-    return cells
+DIFFICULTY_LEVELS = {"Easy": (8, 10), "Medium": (16, 40), "Hard": (24, 99)}
 
 
-def cells_around(r, c, dim):
-    cells = []
-    if r - 1 >= 0:
-        r1 = r - 1
-    else:
-        r1 = r
-    if r + 2 <= dim:
-        r2 = r + 2
-    else:
-        r2 = r + 1
-    if c - 1 >= 0:
-        c1 = c - 1
-    else:
-        c1 = c
-    if c + 2 <= dim:
-        c2 = c + 2
-    else:
-        c2 = c + 1
-    for x in range(r1, r2):
-        for y in range(c1, c2):
-            cells.append((x, y))
-    return cells
+@dataclass
+class _BoardCell:
+    data: int = 0  # -1 used for mines
+    opened: bool = False
+    rhino_uuid: str = None  # type: ignore
 
 
-def create_board(dim, mines, scale=10):
-    board = [[0 for j in range(dim)] for i in range(dim)]
-    mask = [[False for j in range(dim)] for i in range(dim)]
-    grid = [[0 for j in range(dim)] for i in range(dim)]
-    mines_indexs = []
-    for m in range(mines):
-        cells = empty_cells(board)
-        x, y = random.choice(cells)
-        board[x][y], mask[x][y] = "Mine", True
-        mines_indexs.append((x, y))
-    for i, j in mines_indexs:
-        for x, y in cells_around(i, j, dim):
-            if board[x][y] != "Mine":
-                board[x][y] += 1
-    rs.EnableRedraw(False)
-    for i in range(dim):
-        for j in range(dim):
-            x = i * scale + scale / 2
-            y = j * scale + +scale / 2
-            textdot_id = rs.AddTextDot("", (x, y, 0))
-            grid[i][j] = textdot_id
-    rs.EnableRedraw(True)
-    return board, mask, grid
+class Minesweeper:
+    def __init__(
+        self, dimension: int = 8, mines: int = 10, scale: float = 10
+    ) -> None:
+        self._dimension = dimension
+        self._mines = mines
+        self._scale = scale
 
+        self._board = {}
 
-def check_mask(mask):
-    test = 0
-    for i in range(len(mask)):
-        for j in range(len(mask)):
-            if not mask[i][j]:
-                test += 1
-    return test == 0
-
-
-def destroy_grid(x, y, grid, scale=10):
-    max_dist = scale * 4
-    rs.EnableRedraw(False)
-    for i in range(len(grid)):
-        for j in range(len(grid)):
-            try:
-                p1 = rs.TextDotPoint(grid[x][y])
-                p2 = rs.TextDotPoint(grid[i][j])
-                dist = rs.Distance(p1, p2)
-                if dist < max_dist:
-                    dist = (max_dist - dist) / (max_dist / 1.5)
-                    vect = rs.VectorCreate(p2, p1)
-                    vect = rs.VectorScale(vect, dist)
-                    rs.MoveObject(grid[i][j], vect)
-            except:
-                None
-    rs.EnableRedraw(True)
-
-
-def turn(board, mask, grid):
-    test = True
-    textdot_id = rs.GetObject("", rs.filter.textdot)
-    for x in range(len(grid)):
-        for y in range(len(grid)):
-            if grid[x][y] == textdot_id:
-                i, j = x, y
-    rs.EnableRedraw(False)
-    if board[i][j] == "Mine":
-        destroy_grid(i, j, grid)
-        rs.TextDotText(textdot_id, board[i][j])
-        rs.MessageBox("Game over! :(", title="Rhino Minesweeper")
-        test = False
-    elif board[i][j] == 0:
-        board_copy = [row[:] for row in board]
-        cells_test = cells_0(i, j, board_copy, [])
-        for x, y in cells_test:
-            if not mask[x][y]:
-                if board[x][y] == 0:
-                    rs.DeleteObject(grid[x][y])
-                else:
-                    rs.TextDotText(grid[x][y], board[x][y])
-            mask[x][y] = True
-    else:
-        rs.TextDotText(textdot_id, board[i][j])
-        mask[i][j] = True
-    rs.EnableRedraw(True)
-    if test and check_mask(mask):
-        rs.MessageBox("You win!", title="Rhino Minesweeper")
-        return False
-    else:
-        return test
-
-
-def cells_0(i, j, board_copy, cells=[]):
-    for x, y in cells_around(i, j, len(board_copy)):
-        if board_copy[x][y] == 0:
-            board_copy[x][y] = "-"
-            cells_0(x, y, board_copy, cells)
-        else:
-            board_copy[x][y] = "-"
-            if (x, y) not in cells:
-                cells.append((x, y))
-    return cells
-
-
-def set_level():
-    levels = {"Easy": (8, 10), "Medium": (16, 40), "Hard": (24, 99)}
-    return levels[
-        rs.ListBox(
-            list(levels.keys()), "Select difficulty:", "Rhino Minesweeper"
+    @staticmethod
+    def _cells_around(coords: tuple[int, int], dimension: int) -> Iterable:
+        """Returns the coordinates around the given coordinates."""
+        return product(
+            range(max(coords[0] - 1, 0), min(coords[0] + 2, dimension)),
+            range(max(coords[1] - 1, 0), min(coords[1] + 2, dimension)),
         )
-    ]
 
+    def _is_game_finished(self) -> bool:
+        """Check if the game is finished."""
+        return all(c.opened for c in self._board.values())
 
-def minesweeper():
-    dim, mines = set_level()
-    board, mask, grid = create_board(dim, mines, scale=10)
-    test = turn(board, mask, grid)
-    while test:
-        test = turn(board, mask, grid)
+    def _select_difficulty(self) -> None:
+        """UI for difficulty level selection."""
+        self._dimension, self._mines = DIFFICULTY_LEVELS[
+            rs.ListBox(
+                list(DIFFICULTY_LEVELS.keys()),
+                "Select difficulty:",
+                "Rhino Minesweeper",
+            )
+        ]
+
+    def _draw_board(self) -> None:
+        """Draw a new game board in Rhino."""
+        rs.EnableRedraw(False)
+        for i, j in product(range(self._dimension), repeat=2):
+            x = i * self._scale + self._scale / 2
+            y = j * self._scale + self._scale / 2
+            textdot_id = rs.AddTextDot("", (x, y, 0))
+            self._board[(i, j)].rhino_uuid = textdot_id
+        rs.EnableRedraw(True)
+
+    def _create_board(self) -> None:
+        """Create a new board."""
+        self._board = {
+            coords: _BoardCell()
+            for coords in product(range(self._dimension), repeat=2)
+        }
+
+        # Create mines
+        mines_coords = random.sample(
+            list(self._board.keys()), k=self._dimension**2
+        )[: self._mines]
+        for coord in mines_coords:
+            self._board[coord].data = -1
+            self._board[coord].opened = True
+
+        # Update board values
+        for i, j in mines_coords:
+            for x, y in self._cells_around((i, j), self._dimension):
+                if self._board[(x, y)].data != -1:
+                    self._board[(x, y)].data += 1
+
+        # Draw board
+        self._draw_board()
+
+    def _auto_open(self, cell_coords: tuple[int, int]) -> None:
+        """Recursively open the cells that are not adjacent to mines."""
+        for i, j in self._cells_around(cell_coords, self._dimension):
+            if self._board[(i, j)].opened:
+                continue
+            if self._board[(i, j)].data == 0:
+                self._board[(i, j)].opened = True
+                rs.DeleteObject(self._board[(i, j)].rhino_uuid)
+                self._board[(i, j)].rhino_uuid = None  # type: ignore
+                self._auto_open((i, j))
+            else:
+                self._board[(i, j)].opened = True
+                rs.TextDotText(
+                    self._board[(i, j)].rhino_uuid,
+                    str(self._board[(i, j)].data),
+                )
+
+    def _destroy_board(self, source_coords: tuple[int, int]) -> None:
+        """Visual effect of the destruction of the game board."""
+        max_dist = self._scale * 4
+        source_pt = rs.TextDotPoint(self._board[source_coords].rhino_uuid)
+        rs.EnableRedraw(False)
+        for i, j in product(range(self._dimension), repeat=2):
+            if self._board[(i, j)].rhino_uuid is None:
+                continue
+            pt = rs.TextDotPoint(self._board[(i, j)].rhino_uuid)
+            dist = rs.Distance(source_pt, pt)
+            if dist < max_dist:
+                dist = (max_dist - dist) / (max_dist / 1.5)
+                vect = rs.VectorScale(rs.VectorCreate(pt, source_pt), dist)
+                rs.MoveObject(self._board[(i, j)].rhino_uuid, vect)
+        rs.EnableRedraw(True)
+
+    def _turn(self) -> None:
+        """Game turn."""
+        textdot_id = rs.GetObject(
+            "Select Textdot to open the cell", rs.filter.textdot
+        )
+        for i, j in product(range(self._dimension), repeat=2):
+            if self._board[(i, j)].rhino_uuid == textdot_id:
+                break
+        else:
+            # The selected Textdot is not part of the board.
+            return
+
+        rs.EnableRedraw(False)
+        if self._board[(i, j)].data == -1:
+            rs.TextDotText(textdot_id, "Mine")
+            for v in self._board.values():
+                v.opened = True
+            self._destroy_board((i, j))
+            rs.MessageBox("Game over! :(", title="Rhino Minesweeper")
+            return
+        elif self._board[(i, j)].data == 0:
+            self._auto_open((i, j))
+        else:
+            rs.TextDotText(textdot_id, str(self._board[(i, j)].data))
+            self._board[(i, j)].opened = True
+        rs.EnableRedraw(True)
+
+        if self._is_game_finished():
+            rs.MessageBox("You win!", title="Rhino Minesweeper")
+
+    def start(self) -> None:
+        "Starting point of the game."
+        self._select_difficulty()
+        self._create_board()
+        while not self._is_game_finished():
+            self._turn()
 
 
 if __name__ == "__main__":
-    minesweeper()
+    minesweeper = Minesweeper()
+    minesweeper.start()
